@@ -42,34 +42,44 @@ local function normalizeSettings(entry, defaultEnabled)
 end
 
 local function channelNameWithoutIndex(name)
+    if issecretvalue and issecretvalue(name) then return nil end
     if type(name) ~= "string" or name == "" then return nil end
     return (name:gsub("^%d+%.%s*", ""))
 end
 
 local function channelProfileKey(baseName)
-    if type(baseName) ~= "string" or baseName == "" then return nil end
+    baseName = channelNameWithoutIndex(baseName)
+    if not baseName or baseName == "" then return nil end
     return "CHANNEL_NAME:" .. baseName
 end
 
 local function getChannelBaseName(index)
-    local _, name = GetChannelName(index)
-    return channelNameWithoutIndex(name)
+    local ok, name = pcall(function()
+        local _, channelName = GetChannelName(index)
+        return channelNameWithoutIndex(channelName)
+    end)
+    if ok then return name end
 end
 
 local function getChannelSettings(index, baseName)
     local numericKey = "CHANNEL" .. index
     local numericSettings = addon.db.channels[numericKey]
-    local profileKey = channelProfileKey(baseName or getChannelBaseName(index))
+    local profileKey = channelProfileKey(getChannelBaseName(index) or baseName)
     if not profileKey then return numericSettings, numericKey end
 
     local profile = addon.db.channelProfiles[profileKey]
     if type(profile) ~= "table" then
-        profile = copySettings(numericSettings)
+        if addon.db.migratedChannelSlots[index] then
+            profile = normalizeSettings(nil, false)
+        else
+            profile = copySettings(numericSettings)
+        end
         addon.db.channelProfiles[profileKey] = profile
     else
         profile = normalizeSettings(profile, false)
         addon.db.channelProfiles[profileKey] = profile
     end
+    addon.db.migratedChannelSlots[index] = true
     return profile, profileKey
 end
 
@@ -86,6 +96,7 @@ for _, channel in ipairs(addon.channels) do
 end
 events.CHAT_MSG_TEXT_EMOTE = "EMOTE"
 events.CHAT_MSG_CHANNEL = "CHANNEL"
+events.CHAT_MSG_COMMUNITIES_CHANNEL = "CHANNEL"
 
 local function initializeDB()
     if type(GuildPingDB) ~= "table" then GuildPingDB = {} end
@@ -98,6 +109,7 @@ local function initializeDB()
     if not allowedAudio[db.audio] then db.audio = "Master" end
     if type(db.channels) ~= "table" then db.channels = {} end
     if type(db.channelProfiles) ~= "table" then db.channelProfiles = {} end
+    if type(db.migratedChannelSlots) ~= "table" then db.migratedChannelSlots = {} end
     for _, channel in ipairs(addon.channels) do
         local enabledByDefault = channel.key == "GUILD" or channel.key == "OFFICER"
         db.channels[channel.key] = normalizeSettings(db.channels[channel.key], enabledByDefault)
@@ -117,15 +129,9 @@ local function setFlash(info, enabled)
 end
 
 function addon.ApplyFlash(key)
-    local enabled
-    if type(key) == "number" then
-        local settings = bindChannel(key)
-        enabled = settings.flash
-        setFlash(ChatTypeInfo["CHANNEL" .. key], enabled)
-    else
-        enabled = addon.db.channels[key].flash
-        setFlash(ChatTypeInfo[key], enabled)
-    end
+    if type(key) == "number" then return end
+    local enabled = addon.db.channels[key].flash
+    setFlash(ChatTypeInfo[key], enabled)
     if key == "EMOTE" then
         setFlash(ChatTypeInfo.TEXT_EMOTE, enabled)
     end
@@ -136,7 +142,17 @@ function addon.GetChannelSettings(index)
 end
 
 function addon.GetChannelLabel(index, fallback)
-    return getChannelBaseName(index) or fallback:format(index)
+    local name = getChannelBaseName(index)
+    if not name then return fallback:format(index) end
+    if name:match("^Community:%d+:%d+$") then
+        local ok, resolved = pcall(ChatFrameUtil.ResolveChannelName, name)
+        if not ok or (issecretvalue and issecretvalue(resolved))
+            or type(resolved) ~= "string" or resolved == "" or resolved == " - " then
+            return fallback:format(index)
+        end
+        name = resolved
+    end
+    return index .. ". " .. name
 end
 
 local function isOwnMessage(guid)
@@ -167,11 +183,20 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
         -- Forever solo usa flashTab para susurros; extenderlo a los demás tipos.
         hooksecurefunc(ChatFrameUtil, "FlashTabIfNotShown", function(chatFrame, info, chatType)
-            if chatType == "WHISPER" or chatType == "BN_WHISPER" then return end
-            if not events["CHAT_MSG_" .. chatType] then return end
-            if info and info.flashTab and not chatFrame:IsShown() then
-                pcall(FCF_StartAlertFlash, chatFrame)
-            end
+            pcall(function()
+                if chatType == "WHISPER" or chatType == "BN_WHISPER" or chatFrame:IsShown() then return end
+                if not events["CHAT_MSG_" .. chatType] then return end
+                if chatType == "CHANNEL" or chatType == "COMMUNITIES_CHANNEL" then
+                    for index = 1, 20 do
+                        if info and info == ChatTypeInfo["CHANNEL" .. index] then
+                            if bindChannel(index).flash then FCF_StartAlertFlash(chatFrame) end
+                            return
+                        end
+                    end
+                elseif info and info.flashTab then
+                    FCF_StartAlertFlash(chatFrame)
+                end
+            end)
         end)
 
         for chatEvent in pairs(events) do self:RegisterEvent(chatEvent) end
@@ -188,8 +213,6 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if type(index) ~= "number" or index < 1 or index > 20 or index % 1 ~= 0 then return end
         local baseName = select(9, ...)
         settings = bindChannel(index, baseName)
-        addon.ApplyFlash(index)
-        key = "CHANNEL" .. index
     else
         settings = addon.db.channels[key]
     end

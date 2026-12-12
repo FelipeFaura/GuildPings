@@ -109,27 +109,51 @@ function addon.InitializeOptions()
     label(content, L.selected, 293, -237, 160, "GameFontHighlightSmall")
 
     local sounds = addon.GetSounds()
+    local channelRows = {}
     for index, channel in ipairs(addon.channels) do
-        local entry = channel.number and addon.GetChannelSettings(channel.number)
-            or addon.db.channels[channel.key]
+        local function getEntry()
+            return channel.number and addon.GetChannelSettings(channel.number)
+                or addon.db.channels[channel.key]
+        end
         local y = -259 - (index - 1) * 38
         local channelName = channel.number
             and addon.GetChannelLabel(channel.number, L[channel.label])
             or L[channel.label]
-        label(content, channelName, 16, y - 6, 155, "GameFontHighlight")
-        checkbox(content, 180, y, entry.sound, function(value) entry.sound = value end)
-        checkbox(content, 230, y, entry.flash, function(value)
-            entry.flash = value
+        local nameLabel = label(content, channelName, 16, y - 6, 155, "GameFontHighlight")
+        local soundCheckbox = checkbox(content, 180, y, getEntry().sound, function(value)
+            getEntry().sound = value
+        end)
+        local flashCheckbox = checkbox(content, 230, y, getEntry().flash, function(value)
+            getEntry().flash = value
             addon.ApplyFlash(channel.number or channel.key)
         end)
-        dropdown(content, 290, y, 155, sounds, function() return entry.soundKey end,
-            function(value) entry.soundKey = value end, L.unavailable)
+        local soundDropdown = dropdown(content, 290, y, 155, sounds, function() return getEntry().soundKey end,
+            function(value) getEntry().soundKey = value end, L.unavailable)
         local test = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
         test:SetSize(65, 24)
         test:SetPoint("TOPLEFT", 455, y)
         test:SetText(L.test)
-        test:SetScript("OnClick", function() addon.PlaySound(entry.soundKey, addon.db.audio) end)
+        test:SetScript("OnClick", function() addon.PlaySound(getEntry().soundKey, addon.db.audio) end)
+        if channel.number then
+            channelRows[#channelRows + 1] = {
+                number = channel.number, name = nameLabel, sound = soundCheckbox,
+                flash = flashCheckbox, dropdown = soundDropdown,
+            }
+        end
     end
+
+    local function refreshChannels()
+        for _, row in ipairs(channelRows) do
+            local entry = addon.GetChannelSettings(row.number)
+            row.name:SetText(addon.GetChannelLabel(row.number, L.channel))
+            row.sound:SetChecked(entry.sound)
+            row.flash:SetChecked(entry.flash)
+            if row.dropdown:IsShown() then row.dropdown:GenerateMenu() end
+        end
+    end
+    panel:RegisterEvent("CHANNEL_UI_UPDATE")
+    panel:SetScript("OnEvent", refreshChannels)
+    panel:SetScript("OnShow", refreshChannels)
 
     local category = Settings.RegisterCanvasLayoutCategory(panel, L.title)
     Settings.RegisterAddOnCategory(category)

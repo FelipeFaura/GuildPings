@@ -2,7 +2,7 @@
 ## Title: GuildPing
 ## Notes: Configurable chat sounds and tab alerts.
 ## Author: felipeFaura
-## Version: 1.0.1
+## Version: 1.0.2
 ## SavedVariables: GuildPingDB
 ## AllowLoadGameType: forever
 ## ExcludeLoadGameType: standard, classic
