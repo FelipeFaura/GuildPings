@@ -1,0 +1,13 @@
+## Interface: 16001
+# Placeholder: verificar con /dump (select(4, GetBuildInfo()))
+## Title: GuildPing
+## Notes: Configurable chat sounds and tab alerts.
+## Author: felipeFaura
+## Version: 1.0.0
+## SavedVariables: GuildPingDB
+## AllowLoadGameType: forever
+## ExcludeLoadGameType: standard, classic
+
+Sounds.lua
+Core.lua
+Options.lua
